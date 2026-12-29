@@ -6,7 +6,8 @@ Stack: Astro 7 (SSR), Cloudflare Workers, D1 y Chart.js.
 
 ## Qué hace
 
-- **Hoy**: readiness del día con alertas, valoración, check-in (datos del reloj y preguntas) y tira de los últimos 7 días.
+- **Hoy**: readiness del día con alertas, HRV, FC en reposo, sueño y sensaciones (con medias de 7 y 28 días), valoración, check-in (datos del reloj y preguntas) y tira de los últimos 7 días.
+- **Carga de entrenamiento**: indica si conviene aflojar, mantener o apretar más, según la carga de 7 días frente a la de 28, la forma (TSB), la subida de CTL y la recuperación del día. Umbrales en `LOAD_CONFIG` (`src/lib/assessment.ts`).
 - **Últimos entrenamientos**: tarjeta deslizable con los 7 más recientes (tiempo, distancia, ritmo, FC, desnivel, carga y eficiencia de carrera comparada con tus carreras anteriores).
 - **Km semanales**: gráfica de las últimas 12 semanas de carrera; al tocar una semana muestra su distancia, tiempo y desnivel.
 - **Tendencias** e **Historial**: evolución de cada métrica y todos los días registrados.

@@ -57,7 +57,10 @@ export async function fetchActivities(oldest: string, newest: string, timeoutMs?
 
 /** Carga de entrenamiento total por día (suma de `icu_training_load` de las actividades; 0 = descanso). */
 async function fetchDailyLoad(oldest: string, newest: string): Promise<Map<string, number>> {
-  const acts = await fetchActivities(oldest, newest);
+  return dailyLoad(await fetchActivities(oldest, newest), oldest, newest);
+}
+
+export function dailyLoad(acts: RawActivity[], oldest: string, newest: string): Map<string, number> {
   const load = new Map(dayRange(oldest, newest).map((d) => [d, 0]));
   for (const a of acts) {
     const date = typeof a.start_date_local === 'string' ? a.start_date_local.slice(0, 10) : null;

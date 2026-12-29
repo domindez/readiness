@@ -55,6 +55,11 @@ export function answerToPct(q: Pick<Question, 'inverted'>, value: number): numbe
   return (goodness(q, value) / ANSWER_MAX) * 100;
 }
 
+/** Color de la variación de las sensaciones (escala 0-4) frente a una media. */
+export function answerDeltaTone(diff: number): 'good' | 'meh' | 'bad' | 'neutral' {
+  return diff >= 0.3 ? 'good' : diff <= -0.6 ? 'bad' : diff <= -0.3 ? 'meh' : 'neutral';
+}
+
 /** Media de sensaciones 0-100 → escala 0-4. */
 export function pctToAnswer(pct: number | null): number | null {
   return pct === null ? null : round((pct / 100) * ANSWER_MAX, 1);

@@ -55,6 +55,7 @@ export function clamp(v: number, lo: number, hi: number): number {
 }
 
 export const RECENT_DAYS = 7;
+export const MONTH_DAYS = 28;
 
 /** Media de los `days` días anteriores a `i` (sin incluirlo). null si hay menos de `minN` valores. */
 export function recentMean(series: (number | null)[], i: number, days = RECENT_DAYS, minN = 3): number | null {

@@ -2,17 +2,18 @@
 import Icon from './Icon.astro';
 import type { IconName } from '../lib/icons';
 import { adviceFor, type Alert, type DayScore } from '../lib/readiness';
-import { RECENT_DAYS } from '../lib/stats';
+import { MONTH_DAYS, RECENT_DAYS } from '../lib/stats';
 
 export interface KeyStat {
   label: string;
-  value: number | null;
+  value: number | string | null;
   unit: string;
   icon: IconName;
-  /** Diferencia con esa media. */
+  /** Diferencia con la media de 7 días. */
   delta: { text: string; cls: string } | null;
-  /** Media de los RECENT_DAYS días anteriores. */
-  mean: number | null;
+  /** Medias de los 7 y 28 días anteriores. */
+  mean7: number | string | null;
+  mean28: number | string | null;
 }
 
 interface Props {
@@ -21,6 +22,7 @@ interface Props {
   stats: KeyStat[];
 }
 const { score, alerts, stats } = Astro.props;
+const comma = (v: number | string | null) => (v === null ? null : String(v).replace('.', ','));
 const zone = score?.zone ?? 'none';
 const value = score?.score ?? null;
 const zoneLabel = { green: 'Listo para cargar', amber: 'Con precaución', red: 'Prioriza recuperar', none: 'Sin datos suficientes' }[zone];
@@ -96,15 +98,18 @@ const bars = [
               <span>{s.label}</span>
             </span>
             <span class="stat-value">
-              <span class="num">{s.value ?? '–'}</span>
+              <span class="num">{comma(s.value) ?? '–'}</span>
               {s.value !== null && s.unit && <small>{s.unit}</small>}
             </span>
-            {s.delta ? <span class={`chip ${s.delta.cls}`}>{s.delta.text}</span> : s.mean === null && <span class="chip">sin base</span>}
-            {s.mean !== null && <span class="stat-mean">media <span class="num">{s.mean}</span></span>}
+            {s.delta ? <span class={`chip ${s.delta.cls}`}>{comma(s.delta.text)}</span> : s.mean7 === null && <span class="chip">sin base</span>}
+            {s.mean7 !== null && <span class="stat-mean">{RECENT_DAYS} d <span class="num">{comma(s.mean7)}</span></span>}
+            {s.mean28 !== null && <span class="stat-mean">{MONTH_DAYS} d <span class="num">{comma(s.mean28)}</span></span>}
           </div>
         ))}
       </div>
-      <p class="stats-note">Comparado con tu media de los {RECENT_DAYS} días anteriores</p>
+      <p class="stats-note">
+        Medias de los {RECENT_DAYS} y {MONTH_DAYS} días anteriores. La variación es frente a la de {RECENT_DAYS}.
+      </p>
     )
   }
 
@@ -228,7 +233,7 @@ const bars = [
   .stats {
     position: relative;
     display: grid;
-    grid-template-columns: repeat(3, 1fr);
+    grid-template-columns: repeat(4, 1fr);
     gap: 10px;
     margin-top: 20px;
   }
@@ -339,6 +344,7 @@ const bars = [
       text-align: left;
     }
     .stats {
+      grid-template-columns: repeat(2, 1fr);
       gap: 8px;
     }
     .stat {

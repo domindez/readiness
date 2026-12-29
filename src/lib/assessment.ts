@@ -194,57 +194,86 @@ export interface LoadAssessment {
   tone: Tone;
   title: string;
   text: string;
-  points: string[];
+  metrics: { label: string; value: string; note: string }[];
+  /** Carga semanal orientativa según tu fitness actual. */
+  target: string | null;
 }
 
-/** Valoración de la carga de entrenamiento a partir de CTL (fitness), ATL (fatiga), TSB (forma) y la carga de ayer. */
-export function assessLoad(v: Values): LoadAssessment | null {
-  const { ctl, atl, form, load_prev: prev } = v;
-  if (ctl == null && atl == null && form == null) return null;
-  const f = form ?? (ctl != null && atl != null ? ctl - atl : null);
-  const points: string[] = [];
-  const ratio = ctl != null && atl != null && ctl > 5 ? atl / ctl : null;
-  if (ctl != null) points.push(`Fitness (CTL) ${fmt(ctl)}: tu carga diaria media de las últimas semanas.`);
-  if (ratio !== null) {
-    points.push(
-      `Fatiga/fitness ${fmt(ratio, 2)}: ${
-        ratio > 1.5 ? 'subida de carga muy brusca, riesgo de sobrecarga' : ratio > 1.3 ? 'carga reciente alta frente a tu base' : ratio >= 0.8 ? 'carga reciente en línea con tu base' : 'carga reciente baja frente a tu base'
-      }.`,
-    );
-  }
-  if (prev != null) points.push(prev === 0 ? 'Ayer descansaste.' : `Carga de ayer: ${Math.round(prev)}.`);
+export interface LoadInput {
+  ctl: number | null;
+  atl: number | null;
+  form: number | null;
+  /** Cambio de CTL en los últimos 7 días. */
+  ramp: number | null;
+  /** Carga total de los últimos 7 días (hasta ayer). */
+  week: number | null;
+  /** Carga semanal media de los últimos 28 días (hasta ayer). */
+  monthWeek: number | null;
+  /** Nivel de la recomendación del día: frena el «aprieta más» si la recuperación es mala. */
+  level: Level;
+}
 
-  let tone: Tone;
-  let title: string;
-  let text: string;
-  if (f === null) {
-    tone = 'neutral';
-    title = 'Carga registrada';
-    text = 'Faltan datos para valorar tu forma.';
-  } else if (f <= -30 || (ratio !== null && ratio > 1.5)) {
-    tone = 'bad';
-    title = 'Sobrecarga';
-    text = `Forma ${signed(f, 1)}: fatiga acumulada muy alta. Baja el volumen o la intensidad unos días para evitar lesión o sobreentrenamiento.`;
-  } else if (f <= -15) {
-    tone = 'meh';
-    title = 'Carga alta, zona productiva';
-    text = `Forma ${signed(f, 1)}: estás cargando fuerte. Es normal en un bloque, pero vigila el descanso y programa una descarga pronto.`;
-  } else if (f <= -5) {
-    tone = 'good';
-    title = 'Carga óptima';
-    text = `Forma ${signed(f, 1)}: buen equilibrio entre estímulo y recuperación para seguir mejorando.`;
-  } else if (f < 5) {
-    tone = 'good';
-    title = 'Carga equilibrada';
-    text = `Forma ${signed(f, 1)}: mantienes el fitness sin acumular fatiga. Puedes subir algo la carga si buscas progresar.`;
-  } else if (f < 15) {
-    tone = 'good';
-    title = 'Fresco';
-    text = `Forma ${signed(f, 1)}: bien recuperado, buen momento para una sesión exigente o una competición.`;
-  } else {
-    tone = 'meh';
-    title = 'Carga baja';
-    text = `Forma ${signed(f, 1)}: llevas tiempo entrenando poco; si no es una descarga planificada, estás perdiendo fitness.`;
+export const LOAD_CONFIG = {
+  /** Carga de 7 días respecto a tu semana media de 28. */
+  ratioVeryHigh: 1.5,
+  ratioHigh: 1.3,
+  ratioLow: 0.8,
+  /** Puntos de CTL ganados en una semana. */
+  rampVeryHigh: 8,
+  rampHigh: 5,
+  /** Rango semanal para progresar, como múltiplo de CTL × 7. */
+  progressMin: 1.05,
+  progressMax: 1.25,
+};
+
+/** ¿Estás cargando mucho o puedes apretar más? Combina forma (TSB), carga 7 d vs. 28 d, subida de CTL y recuperación. */
+export function assessLoad({ ctl, atl, form, ramp, week, monthWeek, level }: LoadInput): LoadAssessment | null {
+  const C = ASSESS_CONFIG;
+  const L = LOAD_CONFIG;
+  const f = form ?? (ctl != null && atl != null ? ctl - atl : null);
+  const ratio = week != null && monthWeek != null && monthWeek > 0 ? week / monthWeek : null;
+  if (f === null && ratio === null) return null;
+
+  const metrics: LoadAssessment['metrics'] = [];
+  if (week != null) {
+    metrics.push({ label: 'Carga 7 días', value: String(Math.round(week)), note: monthWeek != null ? `semana media 28 d: ${Math.round(monthWeek)}` : 'sin media de 28 d' });
   }
-  return { tone, title, text, points };
+  if (ratio !== null) {
+    metrics.push({ label: '7 d vs. 28 d', value: `${signed((ratio - 1) * 100)} %`, note: ratio > L.ratioHigh ? 'muy por encima de lo habitual' : ratio < L.ratioLow ? 'por debajo de lo habitual' : 'en tu rango habitual' });
+  }
+  if (f !== null) {
+    metrics.push({ label: 'Forma (TSB)', value: signed(f, 1), note: f <= C.formVeryTired ? 'fatiga muy alta' : f <= C.formTired ? 'fatiga acumulada' : f >= C.formFresh ? 'fresco' : 'equilibrada' });
+  }
+  if (ramp != null) {
+    metrics.push({ label: 'Fitness (CTL) 7 d', value: signed(ramp, 1), note: ramp > L.rampHigh ? 'subida muy rápida' : ramp >= 1 ? 'mejorando' : ramp > -1 ? 'estable' : 'bajando' });
+  }
+
+  const target =
+    ctl != null && ctl > 5
+      ? `Orientación semanal: ≈ ${Math.round(ctl * 7)} para mantener, ${Math.round(ctl * 7 * L.progressMin)}–${Math.round(ctl * 7 * L.progressMax)} para progresar.`
+      : null;
+
+  const tired = level === 'rest' || level === 'recovery' || level === 'easy';
+  const veryHigh = (f !== null && f <= C.formVeryTired) || (ratio !== null && ratio > L.ratioVeryHigh) || (ramp != null && ramp > L.rampVeryHigh);
+  const high = (f !== null && f <= C.formTired) || (ratio !== null && ratio > L.ratioHigh) || (ramp != null && ramp > L.rampHigh);
+  const low = (ratio !== null && ratio < L.ratioLow) || (f !== null && f >= C.formFresh);
+  const room = (f === null || f > -5) && (ratio === null || ratio <= 1.1) && (ramp == null || ramp <= 3);
+
+  const out = (tone: Tone, title: string, text: string): LoadAssessment => ({ tone, title, text, metrics, target });
+  if (veryHigh || (high && tired)) {
+    return out('bad', 'Demasiada carga: afloja', 'Estás acumulando más de lo que asimilas. Recorta volumen e intensidad unos días.');
+  }
+  if (high) {
+    return out('meh', 'Carga alta: no subas más', 'Estás apretando fuerte. Mantén, sin añadir, y programa una descarga pronto.');
+  }
+  if (tired) {
+    return out('meh', 'Hoy no aprietes', 'La carga no es excesiva, pero tu recuperación de hoy es floja. Espera a estar mejor para subir.');
+  }
+  if (low) {
+    return out('good', 'Puedes apretar más', 'Vas fresco y por debajo de lo que puedes asumir. Si no es una descarga planificada, sube volumen o añade una sesión de calidad.');
+  }
+  if (room) {
+    return out('good', 'Tienes margen para apretar', 'Carga y recuperación equilibradas. Puedes subir de forma progresiva (un 5–10 % por semana).');
+  }
+  return out('good', 'Carga adecuada: sigue así', 'Buen estímulo sin pasarte. Mantén este nivel antes de subir más.');
 }

@@ -7,16 +7,17 @@ import ReadinessCard, { type KeyStat } from '../components/ReadinessCard.astro';
 import { getAllData, getDay, upsertImported } from '../lib/db';
 import { addDays, dayRange, formatLong, isIsoDate, todayIn } from '../lib/dates';
 import { METRIC_ICONS } from '../lib/icons';
-import { fetchActivities, fetchWellness, intervalsConfigured } from '../lib/intervals';
+import { dailyLoad, fetchActivities, fetchWellness, intervalsConfigured } from '../lib/intervals';
 import { lastWorkout, recentWorkouts } from '../lib/workout';
 import LastWorkoutCard from '../components/LastWorkoutCard.astro';
 import { mondayOf, weeklyRuns } from '../lib/weekly';
 import WeeklyRunsCard from '../components/WeeklyRunsCard.astro';
 import { GROUP_LABELS, METRICS, METRIC_BY_KEY, type MetricDef, type MetricKey } from '../lib/metrics';
-import { alertsFor, analyze, ANSWER_MAX, goodness } from '../lib/readiness';
-import { RECENT_DAYS, recentMean, round } from '../lib/stats';
+import { alertsFor, analyze, ANSWER_MAX, answerDeltaTone, goodness } from '../lib/readiness';
+import { MONTH_DAYS, RECENT_DAYS, recentMean, round } from '../lib/stats';
 import { assess, assessLoad } from '../lib/assessment';
 import AssessmentCard from '../components/AssessmentCard.astro';
+import LoadCard from '../components/LoadCard.astro';
 
 const today = todayIn(env.TZ_NAME || 'Europe/Madrid');
 const qd = Astro.url.searchParams.get('date');
@@ -55,10 +56,12 @@ const workoutP = canSync
           list,
           run: !w || w.kind === 'run' ? null : lastWorkout(acts, date, 'run'),
           weeks: weeklyRuns(acts, date, 12),
+          // Carga diaria de todos los deportes en los 28 días anteriores, hasta ayer.
+          loads: [...dailyLoad(acts, addDays(date, -MONTH_DAYS), addDays(date, -1)).values()],
           error: false,
         };
       },
-      () => ({ list: [], run: null, weeks: null, error: true }),
+      () => ({ list: [], run: null, weeks: null, loads: null, error: true }),
     )
   : null;
 
@@ -107,6 +110,20 @@ function toneOf(m: MetricDef): string {
   const s = signedZ(m, (v - mu) / sd);
   return s <= -1.5 ? 'bad' : s <= -0.75 ? 'meh' : s >= 0.75 && m.direction !== 'deviation' ? 'good' : '';
 }
+// Media de sensaciones (0-4) de cada día.
+const subjSeries = analysis.scores.map((s) => (s.subjective === null ? null : (s.subjective / 100) * ANSWER_MAX));
+const meanOf = (series: (number | null)[], days: number) => (idx >= 0 ? recentMean(series, idx, days, days === MONTH_DAYS ? 7 : 3) : null);
+const subj7 = meanOf(subjSeries, RECENT_DAYS);
+const subj28 = meanOf(subjSeries, MONTH_DAYS);
+const fmtDec = (v: number) => v.toFixed(1).replace('.', ',');
+const signedDec = (v: number) => `${v > 0 ? '+' : v < 0 ? '−' : '±'}${fmtDec(Math.abs(v))}`;
+/** Variación de las sensaciones de hoy frente a una media. */
+function subjDelta(mu: number | null) {
+  if (answersAvg === null || mu === null) return null;
+  const diff = round(answersAvg - mu, 1)!;
+  return { text: signedDec(diff), cls: answerDeltaTone(diff) };
+}
+
 function hint(m: MetricDef) {
   const mu = mean7[m.key];
   return mu !== null ? `media ${RECENT_DAYS} d: ${round(mu, 1)}` : (m.help ?? 'sin datos previos');
@@ -127,10 +144,24 @@ const keyStat = (k: MetricKey, label?: string): KeyStat => {
     unit: m.unit.startsWith('/') ? '' : m.unit,
     icon: METRIC_ICONS[k],
     delta,
-    mean: mu !== null ? round(mu, 1) : null,
+    mean7: mu !== null ? round(mu, 1) : null,
+    mean28: round(meanOf(analysis.series[k], MONTH_DAYS), 1),
   };
 };
-const stats = [keyStat('hrv'), keyStat('resting_hr', 'FC reposo'), keyStat('sleep_score', 'Sueño')];
+const stats: KeyStat[] = [
+  keyStat('hrv'),
+  keyStat('resting_hr', 'FC reposo'),
+  keyStat('sleep_score', 'Sueño'),
+  {
+    label: 'Sensaciones',
+    value: answersAvg === null ? null : fmtDec(answersAvg),
+    unit: `/${ANSWER_MAX}`,
+    icon: 'smile',
+    delta: subjDelta(subj7),
+    mean7: subj7 === null ? null : fmtDec(subj7),
+    mean28: subj28 === null ? null : fmtDec(subj28),
+  },
+];
 
 const workout = workoutP ? await workoutP : null;
 const assessment = assess({ score, values: day.entry ?? {}, mean7, subjAvg: answersAvg });
@@ -139,7 +170,31 @@ const primaryGroups = (['recuperacion', 'sueno'] as const).map((g) => ({ label: 
 const secondary = METRICS.filter((m) => m.group === 'carga');
 // Fisiología (respiración, SpO₂, temperatura) ya no se muestra, pero se conserva al guardar.
 const hidden = METRICS.filter((m) => m.group === 'fisiologia');
-const loadAssessment = assessLoad(day.entry ?? {});
+
+// Carga: fitness/fatiga del día (o de hace poco) y totales de 7 y 28 días.
+const latest = (series: (number | null)[], from: number) => {
+  for (let i = from; i >= Math.max(0, from - 3); i--) if (series[i] != null) return series[i];
+  return null;
+};
+const ctlNow = day.entry?.ctl ?? latest(analysis.series.ctl, idx);
+const ctlWeekAgo = idx >= 7 ? latest(analysis.series.ctl, idx - 7) : null;
+// `load_prev` del día D es la carga de D−1: sirve de respaldo si no hay actividades de intervals.icu.
+const loads =
+  workout?.loads ??
+  Array.from({ length: MONTH_DAYS }, (_, k) => analysis.series.load_prev[idx - MONTH_DAYS + 1 + k] ?? null);
+const sumLoad = (xs: (number | null)[], minN: number) => {
+  const v = xs.filter((x): x is number => x !== null);
+  return v.length >= minN ? (v.reduce((a, b) => a + b, 0) / v.length) * 7 : null;
+};
+const loadAssessment = assessLoad({
+  ctl: ctlNow,
+  atl: day.entry?.atl ?? latest(analysis.series.atl, idx),
+  form: day.entry?.form ?? latest(analysis.series.form, idx),
+  ramp: ctlNow != null && ctlWeekAgo != null ? ctlNow - ctlWeekAgo : null,
+  week: sumLoad(loads.slice(-7), 5),
+  monthWeek: sumLoad(loads, 20),
+  level: assessment.level,
+});
 const secondaryFilled = secondary.filter((m) => day.entry?.[m.key] != null).length;
 const sourceLabel = { manual: 'Manual', intervals: 'intervals.icu', mixed: 'intervals.icu + manual' };
 const hour = Number(new Intl.DateTimeFormat('es-ES', { hour: 'numeric', hour12: false, timeZone: env.TZ_NAME || 'Europe/Madrid' }).format(new Date()));
@@ -178,6 +233,8 @@ const greeting = date !== today ? 'Registro' : hour < 13 ? 'Buenos días' : hour
 
     <AssessmentCard a={assessment} />
 
+    {loadAssessment && <LoadCard a={loadAssessment} />}
+
     <form id="checkin" class="stack" data-date={date} novalidate>
       <details class="card fold" open>
         <summary class="card-head">
@@ -185,6 +242,24 @@ const greeting = date !== today ? 'Registro' : hour < 13 ? 'Buenos días' : hour
           <div>
             <h2>Sensaciones</h2>
             <span class="muted small">Media de 0 (mal) a {ANSWER_MAX} (bien)</span>
+            {
+              questions.length > 0 && (
+                <span class="deltas">
+                  {[
+                    { mu: subj7, days: RECENT_DAYS },
+                    { mu: subj28, days: MONTH_DAYS },
+                  ].map(({ mu, days }) => {
+                    if (mu === null) return null;
+                    const d = subjDelta(mu);
+                    return (
+                      <span class={`chip qdelta ${d?.cls ?? 'neutral'}`} data-mean={mu} data-days={days}>
+                        {d?.text ?? '–'} vs. {days} d
+                      </span>
+                    );
+                  })}
+                </span>
+              )
+            }
           </div>
           <div class="spacer"></div>
           {
@@ -297,21 +372,6 @@ const greeting = date !== today ? 'Registro' : hour < 13 ? 'Buenos días' : hour
             <span class="spacer"></span>
             <Icon name="chevronD" size={18} class="chev" />
           </summary>
-          {
-            loadAssessment && (
-              <div class={`load-assess ${loadAssessment.tone}`}>
-                <strong>{loadAssessment.title}</strong>
-                <p>{loadAssessment.text}</p>
-                {loadAssessment.points.length > 0 && (
-                  <ul>
-                    {loadAssessment.points.map((p) => (
-                      <li>{p}</li>
-                    ))}
-                  </ul>
-                )}
-              </div>
-            )
-          }
           <div class="tiles">
             {
               secondary.map((m) => (
@@ -360,6 +420,7 @@ const greeting = date !== today ? 'Registro' : hour < 13 ? 'Buenos días' : hour
 
 <script>
   import { api, reloadWithToast, toast } from '../lib/client';
+  import { answerDeltaTone } from '../lib/readiness';
 
   const form = document.getElementById('checkin') as HTMLFormElement;
   const date = form.dataset.date!;
@@ -396,6 +457,14 @@ const greeting = date !== today ? 'Registro' : hour < 13 ? 'Buenos días' : hour
     const avg = vals.length ? vals.reduce((a, b) => a + b, 0) / vals.length : null;
     avgEl.querySelector('.avg-val')!.textContent = avg === null ? '–' : avg.toFixed(1).replace('.', ',');
     avgEl.className = `avg ${avg === null ? '' : avg >= max * 0.7 ? 'good' : avg >= max * 0.45 ? 'meh' : 'bad'}`;
+    // Delta frente a las medias de 7 y 28 días.
+    form.querySelectorAll<HTMLElement>('.qdelta').forEach((el) => {
+      const diff = avg === null ? null : Math.round((avg - Number(el.dataset.mean)) * 10) / 10;
+      const sign = diff === null ? '' : diff > 0 ? '+' : diff < 0 ? '−' : '±';
+      const text = diff === null ? '–' : sign + Math.abs(diff).toFixed(1).replace('.', ',');
+      el.textContent = `${text} vs. ${el.dataset.days} d`;
+      el.className = `chip qdelta ${diff === null ? 'neutral' : answerDeltaTone(diff)}`;
+    });
   }
   updateAvg();
 
@@ -687,19 +756,12 @@ const greeting = date !== today ? 'Registro' : hour < 13 ? 'Buenos días' : hour
   .more .tiles {
     margin-top: 6px;
   }
-  .load-assess {
-    margin: 8px 0 12px;
-    padding: 12px 14px;
-    border-radius: 14px;
-    background: var(--surface-2);
-    border-left: 4px solid var(--border-strong);
-    font-size: 0.87rem;
+  .deltas {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    margin-top: 4px;
   }
-  .load-assess.good { border-left-color: var(--green); }
-  .load-assess.meh { border-left-color: var(--amber); }
-  .load-assess.bad { border-left-color: var(--red); }
-  .load-assess p { margin: 4px 0 0; color: var(--text-2); }
-  .load-assess ul { margin: 8px 0 0; padding-left: 18px; color: var(--text-2); }
 
   .fold > summary {
     cursor: pointer;

@@ -1,0 +1,85 @@
+---
+import Icon from './Icon.astro';
+import type { LoadAssessment } from '../lib/assessment';
+
+interface Props {
+  a: LoadAssessment;
+}
+const { a } = Astro.props;
+const zone = { good: 'green', meh: 'amber', bad: 'red', neutral: 'none' }[a.tone];
+---
+
+<section class:list={['card', 'load', `zone-${zone}`]} aria-label="Carga de entrenamiento">
+  <div class="card-head">
+    <span class="icon-badge lvl"><Icon name="trend" size={18} stroke={2.2} /></span>
+    <div>
+      <span class="eyebrow">Carga de entrenamiento</span>
+      <h2>{a.title}</h2>
+    </div>
+  </div>
+  <p class="text">{a.text}</p>
+  <dl>
+    {
+      a.metrics.map((m) => (
+        <div>
+          <dt>{m.label}</dt>
+          <dd class="num">{m.value}</dd>
+          <dd class="hint">{m.note}</dd>
+        </div>
+      ))
+    }
+  </dl>
+  {a.target && <p class="target">{a.target}</p>}
+</section>
+
+<style>
+  .load {
+    border-left: 4px solid var(--zone, var(--border));
+  }
+  .card-head {
+    margin-bottom: 8px;
+  }
+  .lvl {
+    background: var(--zone-soft, var(--accent-soft));
+    color: var(--zone, var(--accent));
+  }
+  h2 {
+    color: var(--zone, var(--text));
+  }
+  .text {
+    margin: 0 0 12px;
+    font-size: 0.95rem;
+  }
+  dl {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 8px;
+    margin: 0;
+  }
+  dl div {
+    padding: 10px 12px;
+    border-radius: 14px;
+    background: var(--surface-2);
+  }
+  dt {
+    font-size: 0.75rem;
+    font-weight: 600;
+    color: var(--muted);
+  }
+  dd {
+    margin: 0;
+  }
+  dd.num {
+    font-size: 1.3rem;
+    font-weight: 600;
+  }
+  .hint {
+    font-size: 0.72rem;
+    color: var(--muted);
+  }
+  .target {
+    margin: 10px 2px 0;
+    font-size: 0.8rem;
+    color: var(--text-2);
+  }
+</style>
