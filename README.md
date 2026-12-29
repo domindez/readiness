@@ -25,6 +25,10 @@ npm run dev                           # http://localhost:4321
 
 ## Despliegue en Cloudflare
 
+El repositorio está conectado a Cloudflare (Workers Builds): cada push a `main` compila y despliega. Las migraciones nuevas de D1 hay que aplicarlas aparte con `npm run db:migrate:remote`.
+
+Primera instalación o despliegue a mano:
+
 ```sh
 npx wrangler login
 npx wrangler d1 create readiness      # copia el database_id en wrangler.jsonc
